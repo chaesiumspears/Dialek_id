@@ -58,6 +58,16 @@ npm test
 
 Perintah ini menjalankan 38 uji dengan node:test: Fuzzy Match Engine, login username, dan permainan sambung kata beserta leaderboard. Uji endpoint dilakukan dengan Postman memakai ID token Firebase (berlaku sekitar satu jam), yang bisa diambil lewat `tools/get-id-token.html`.
 
+Uji antarmuka menjalankan alur dari Landing Page ke seluruh halaman aplikasi di Chromium, termasuk autentikasi, materi, latihan, forum, permainan, literasi budaya, profil, pengaturan, dan Chatbot. Firebase dan API backend ditiru secara lokal; tangkapan layar disimpan di `test-results/ui-e2e/`.
+
+```
+npm install
+npx playwright install chromium
+node e2e.js
+```
+
+Alternatifnya, jalankan `npm run test:e2e:ui`.
+
 ## Menjalankan frontend
 
 ```
