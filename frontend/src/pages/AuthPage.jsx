@@ -14,6 +14,8 @@ import {
   loginManual,
   registerManual,
   authWithSocial,
+  linkGoogleToEmailAccount,
+  resetPassword,
 } from "../service/auth";
 
 import jawaImg from "../assets/jawa.webp";
@@ -22,8 +24,12 @@ import batakImg from "../assets/batak.webp";
 export default function AuthPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
   const [isAuthSuccess, setIsAuthSuccess] = useState(false);
   const [showComingSoonModal, setShowComingSoonModal] = useState(false);
+  const [pendingGoogleLink, setPendingGoogleLink] = useState(null);
+  const [linkPassword, setLinkPassword] = useState("");
+  const [linkErrorMessage, setLinkErrorMessage] = useState("");
   const isSocialPending = useRef(false);
 
   const [formData, setFormData] = useState({
@@ -42,6 +48,10 @@ export default function AuthPage() {
 
   useEffect(() => {
     setErrorMessage("");
+    setSuccessMessage("");
+    setPendingGoogleLink(null);
+    setLinkPassword("");
+    setLinkErrorMessage("");
     setFormData({
       nama: "",
       username: "",
@@ -59,12 +69,14 @@ export default function AuthPage() {
         ? value.replace(/\s+/g, "")
         : value;
     setFormData((prev) => ({ ...prev, [name]: nextValue }));
+    setSuccessMessage("");
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (isSubmitting || isSocialPending.current) return;
     setErrorMessage("");
+    setSuccessMessage("");
 
     if (isRegister) {
       const usernameBersih = formData.username.trim().toLowerCase();
@@ -127,14 +139,54 @@ export default function AuthPage() {
     if (isSubmitting || isSocialPending.current) return;
     isSocialPending.current = true;
     setErrorMessage("");
+    setSuccessMessage("");
 
     const result = await authWithSocial(providerKey);
     isSocialPending.current = false;
 
     if (result.success) {
       setIsAuthSuccess(true);
+    } else if (result.needsAccountLink) {
+      setPendingGoogleLink({
+        email: result.email,
+        googleCredential: result.googleCredential,
+      });
+      setLinkPassword("");
+      setLinkErrorMessage("");
     } else {
       setErrorMessage(result.message);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    if (isSubmitting || isSocialPending.current) return;
+    setErrorMessage("");
+    setSuccessMessage("");
+    setIsSubmitting(true);
+    const result = await resetPassword(formData.identifier);
+    setIsSubmitting(false);
+
+    if (result.success) setSuccessMessage(result.message);
+    else setErrorMessage(result.message);
+  };
+
+  const handleGoogleLink = async (e) => {
+    e.preventDefault();
+    if (!pendingGoogleLink || isSubmitting) return;
+    setLinkErrorMessage("");
+    setIsSubmitting(true);
+    const result = await linkGoogleToEmailAccount({
+      email: pendingGoogleLink.email,
+      password: linkPassword,
+      googleCredential: pendingGoogleLink.googleCredential,
+    });
+    setIsSubmitting(false);
+
+    if (result.success) {
+      setPendingGoogleLink(null);
+      setIsAuthSuccess(true);
+    } else {
+      setLinkErrorMessage(result.message);
     }
   };
 
@@ -209,8 +261,19 @@ export default function AuthPage() {
               </h2>
 
               {errorMessage && (
-                <div className="mb-4 p-3 rounded-lg bg-red-100 border border-red-400 text-red-700 text-sm text-center">
+                <div
+                  role="alert"
+                  className="mb-4 p-3 rounded-lg bg-red-100 border border-red-400 text-red-700 text-sm text-center"
+                >
                   {errorMessage}
+                </div>
+              )}
+              {successMessage && (
+                <div
+                  role="status"
+                  className="mb-4 p-3 rounded-lg bg-green-100 border border-green-400 text-green-800 text-sm text-center"
+                >
+                  {successMessage}
                 </div>
               )}
 
@@ -273,6 +336,19 @@ export default function AuthPage() {
                   icon={HiLockClosed}
                   disabled={isSubmitting}
                 />
+
+                {!isRegister && (
+                  <div className="text-right -mt-2 mb-3">
+                    <button
+                      type="button"
+                      onClick={handleResetPassword}
+                      disabled={isSubmitting}
+                      className="text-sm text-custom1 font-semibold hover:underline disabled:opacity-50"
+                    >
+                      Lupa kata sandi?
+                    </button>
+                  </div>
+                )}
 
                 {isRegister && (
                   <FormInput
@@ -374,6 +450,72 @@ export default function AuthPage() {
             >
               Mengerti
             </button>
+          </div>
+        </div>
+      )}
+
+      {pendingGoogleLink && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="hubungkan-google-title"
+            className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 sm:p-7"
+          >
+            <h3
+              id="hubungkan-google-title"
+              className="text-xl font-poppins font-bold text-gray-900 mb-2"
+            >
+              Hubungkan akun Google
+            </h3>
+            <p className="text-sm text-gray-600 mb-5">
+              <span className="font-semibold">{pendingGoogleLink.email}</span>{" "}
+              sudah terdaftar. Masukkan kata sandi akun e-mail untuk
+              menghubungkan metode login Google ke akun yang sama.
+            </p>
+
+            <form onSubmit={handleGoogleLink}>
+              <label
+                htmlFor="google-link-password"
+                className="block text-sm font-medium text-gray-700 mb-1"
+              >
+                Kata sandi akun e-mail
+              </label>
+              <input
+                id="google-link-password"
+                type="password"
+                autoComplete="current-password"
+                value={linkPassword}
+                onChange={(e) => setLinkPassword(e.target.value)}
+                disabled={isSubmitting}
+                required
+                className="w-full rounded-lg border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-custom1 disabled:opacity-60"
+              />
+              {linkErrorMessage && (
+                <p role="alert" className="mt-3 text-sm text-red-700">
+                  {linkErrorMessage}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={isSubmitting || !linkPassword}
+                className="w-full mt-5 py-2.5 px-4 bg-custom1 text-white font-semibold rounded-full hover:opacity-90 disabled:opacity-50"
+              >
+                {isSubmitting ? "Memproses..." : "Hubungkan akun Google"}
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => {
+                  setPendingGoogleLink(null);
+                  setLinkPassword("");
+                  setLinkErrorMessage("");
+                }}
+                className="w-full mt-2 py-2.5 px-4 text-gray-700 font-semibold rounded-full hover:bg-gray-100 disabled:opacity-50"
+              >
+                Batalkan
+              </button>
+            </form>
           </div>
         </div>
       )}

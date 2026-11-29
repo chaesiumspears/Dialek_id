@@ -3,6 +3,9 @@ import {
   signInWithCustomToken,
   createUserWithEmailAndPassword,
   signInWithPopup,
+  GoogleAuthProvider,
+  linkWithCredential,
+  sendPasswordResetEmail,
   updateProfile,
   deleteUser,
   signOut,
@@ -20,6 +23,10 @@ function getFriendlyErrorMessage(error) {
       return "Username/e-mail atau kata sandi salah.";
     case "auth/email-already-in-use":
       return "E-mail sudah terdaftar. Silakan masuk.";
+    case "auth/account-exists-with-different-credential":
+      return "E-mail ini sudah terdaftar dengan kata sandi. Masuk dengan kata sandi untuk menghubungkan akun Google.";
+    case "auth/credential-already-in-use":
+      return "Akun Google sudah terhubung ke akun lain. Hubungi dukungan untuk memeriksa akun yang terduplikasi.";
     case "auth/weak-password":
       return "Kata sandi minimal 6 karakter.";
     case "auth/invalid-email":
@@ -213,7 +220,87 @@ export async function authWithSocial() {
     const profile = await syncUserWithBackend(credential.user);
     return { success: true, user: credential.user, profile };
   } catch (error) {
+    if (error?.code === "auth/account-exists-with-different-credential") {
+      const email = error.customData?.email;
+      const googleCredential = GoogleAuthProvider.credentialFromError(error);
+      if (email && googleCredential) {
+        return {
+          success: false,
+          needsAccountLink: true,
+          email,
+          googleCredential,
+        };
+      }
+    }
     return { success: false, message: getFriendlyErrorMessage(error) };
+  }
+}
+
+export async function linkGoogleToEmailAccount({
+  email,
+  password,
+  googleCredential,
+}) {
+  try {
+    const result = await signInWithEmailAndPassword(auth, email, password);
+    const linked = await linkWithCredential(result.user, googleCredential);
+    const profile = await syncUserWithBackend(linked.user);
+    return { success: true, user: linked.user, profile };
+  } catch (error) {
+    if (
+      error?.code === "auth/invalid-credential" ||
+      error?.code === "auth/wrong-password"
+    ) {
+      return { success: false, message: "Kata sandi akun e-mail tidak cocok." };
+    }
+    return { success: false, message: getFriendlyErrorMessage(error) };
+  }
+}
+
+export async function resetPassword(email) {
+  const emailBersih = (email || "").trim();
+  if (!isEmail(emailBersih)) {
+    return {
+      success: false,
+      message: "Masukkan alamat e-mail yang valid pada kolom E-mail atau Username.",
+    };
+  }
+
+  try {
+    await sendPasswordResetEmail(auth, emailBersih);
+    return {
+      success: true,
+      message: "Jika e-mail terdaftar, tautan reset kata sandi akan dikirim.",
+    };
+  } catch (error) {
+    if (error?.code === "auth/user-not-found") {
+      return {
+        success: true,
+        message: "Jika e-mail terdaftar, tautan reset kata sandi akan dikirim.",
+      };
+    }
+    if (error?.code === "auth/too-many-requests") {
+      return {
+        success: false,
+        message: "Terlalu banyak permintaan. Coba lagi beberapa saat.",
+      };
+    }
+    if (error?.code === "auth/network-request-failed") {
+      return {
+        success: false,
+        message: "Koneksi internet bermasalah. Periksa jaringanmu.",
+      };
+    }
+    if (error?.code === "auth/operation-not-allowed") {
+      return {
+        success: false,
+        message: "Reset kata sandi e-mail belum diaktifkan di Firebase Authentication.",
+      };
+    }
+    return {
+      success: false,
+      message: error?.message || "Gagal mengirim e-mail reset kata sandi.",
+    };
   }
 }
 
