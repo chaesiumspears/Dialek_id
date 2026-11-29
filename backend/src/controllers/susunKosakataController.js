@@ -2,6 +2,49 @@ const { db } = require("../config/firebaseAdmin");
 const { FieldValue } = require("firebase-admin/firestore");
 const { AMBANG_BATAS, nilaiJawaban } = require("../services/fuzzyMatchEngine");
 
+const CACHE_METADATA_MS = 5 * 60 * 1000;
+const CACHE_SOAL_MS = 10 * 60 * 1000;
+const cacheMetadata = new Map();
+const cacheSoal = new Map();
+
+function ambilCache(cache, kunci, ttl) {
+  const entri = cache.get(kunci);
+  if (!entri) return undefined;
+  if (Date.now() - entri.waktu > ttl) {
+    cache.delete(kunci);
+    return undefined;
+  }
+  return entri.nilai;
+}
+
+function simpanCache(cache, kunci, nilai) {
+  cache.set(kunci, { waktu: Date.now(), nilai });
+}
+
+async function ambilMetadata() {
+  const cache = ambilCache(cacheMetadata, "susunKosakata", CACHE_METADATA_MS);
+  if (cache !== undefined) return cache;
+
+  const metadata = await db.collection("KosakataMeta").doc("susunKosakata").get();
+  const nilai = metadata.exists ? metadata.data() : null;
+  simpanCache(cacheMetadata, "susunKosakata", nilai);
+  return nilai;
+}
+
+async function ambilKosakata(fieldNomor, nomor) {
+  const kunci = `${fieldNomor}:${nomor}`;
+  const cache = ambilCache(cacheSoal, kunci, CACHE_SOAL_MS);
+  if (cache !== undefined) return cache;
+
+  const snap = await db.collection("Kosakata").where(fieldNomor, "==", nomor).limit(1).get();
+  if (snap.empty) return null;
+
+  const doc = snap.docs[0];
+  const nilai = { id: doc.id, data: doc.data() };
+  simpanCache(cacheSoal, kunci, nilai);
+  return nilai;
+}
+
 function acakHuruf(kata) {
   const huruf = kata.split("");
   if (new Set(huruf).size < 2) return huruf;
@@ -22,7 +65,7 @@ async function getSoal(req, res) {
     const dasar = db.collection("Kosakata").where("layakKuis", "==", true);
     const uid = req.user.uid;
     const [metadata, pengguna] = await Promise.all([
-      db.collection("KosakataMeta").doc("susunKosakata").get(),
+      ambilMetadata(),
       db.collection("Users").doc(uid).get(),
     ]);
 
@@ -33,8 +76,8 @@ async function getSoal(req, res) {
 
     let nomor;
     let fieldNomor;
-    if (metadata.exists) {
-      const konfigurasi = metadata.data();
+    if (metadata !== null) {
+      const konfigurasi = metadata;
       if (
         !Number.isSafeInteger(konfigurasi.jumlahPrioritas)
         || konfigurasi.jumlahPrioritas < 0
@@ -69,18 +112,17 @@ async function getSoal(req, res) {
       nomor = Math.floor(Math.random() * totalLama);
     }
 
-    const snap = await db.collection("Kosakata").where(fieldNomor, "==", nomor).limit(1).get();
-    if (snap.empty) {
+    const hasil = await ambilKosakata(fieldNomor, nomor);
+    if (!hasil) {
       console.error(`[susunKosakataController.getSoal] Nomor kuis ${fieldNomor}=${nomor} tidak ditemukan.`);
       return res.status(500).json({ error: "InternalServerError", message: "Indeks kosakata kuis tidak lengkap." });
     }
 
-    const doc = snap.docs[0];
-    const d = doc.data();
+    const { id, data: d } = hasil;
 
     return res.status(200).json({
       data: {
-        kosakataId: doc.id,
+        kosakataId: id,
         kataIndonesia: d.kataIndonesia,
         kategori: d.kategori || null,
         jumlahHuruf: d.kataBatak.length,

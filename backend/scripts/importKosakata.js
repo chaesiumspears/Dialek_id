@@ -104,21 +104,14 @@ async function main() {
   }
 
   const { db } = require("../src/config/firebaseAdmin");
-  let batch = db.batch();
-  let n = 0;
+  const bulkWriter = db.bulkWriter();
   let total = 0;
   for (const d of dokumen) {
-    batch.set(db.collection("Kosakata").doc(d.id), d.data);
-    n++;
+    bulkWriter.set(db.collection("Kosakata").doc(d.id), d.data);
     total++;
-    if (n === 450) {
-      await batch.commit();
-      batch = db.batch();
-      n = 0;
-      console.log(`Terkirim ${total}/${dokumen.length}`);
-    }
+    if (total % 1000 === 0) console.log(`Masuk antrean ${total}/${dokumen.length}`);
   }
-  if (n > 0) await batch.commit();
+  await bulkWriter.close();
   await db.collection("KosakataMeta").doc("susunKosakata").set({
     jumlahKuis: kuis.length,
     jumlahPrioritas,
